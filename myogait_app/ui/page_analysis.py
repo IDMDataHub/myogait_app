@@ -83,8 +83,8 @@ def _default_scope(inv: _Inventory) -> str:
     """The scope matching the data actually loaded (first visit only)."""
     if inv.ok_runs:
         return _ACCURACY
-    if inv.source_name:
-        return _RUN
+    if page_coronal.is_coronal(state.get_source()):
+        return _CORONAL
     return _RUN
 
 
@@ -135,6 +135,13 @@ def _strip(inv: _Inventory) -> None:
 
 
 def render() -> None:
+    # The step annotator needs the height of the window: no folio above it.
+    inv = _inventory()
+    current = st.session_state.get("analysis_scope") or _default_scope(inv)
+    if (current == _CORONAL and inv.source_name
+            and "_pending_analysis_scope" not in st.session_state):
+        _scopes(inv)
+        return
     page_header(
         "Analysis",
         "Pick the question: one trial, a front or back view with its steps "
@@ -143,8 +150,12 @@ def render() -> None:
         "each scope still needs.",
     )
 
-    inv = _inventory()
     _strip(inv)
+    _scopes(inv)
+
+
+def _scopes(inv: _Inventory) -> None:
+    """The scope selector and the view it selects."""
 
     # Drop a scope stored by an older app version before the pills widget is
     # created (it raises on out-of-options values). The departed labels
@@ -152,8 +163,9 @@ def render() -> None:
     # conditions") then fall through to the data-aware default below -- for
     # "Single run" that is Trial Explorer, exactly where it used to route.
     pending_scope = st.session_state.pop("_pending_analysis_scope", None)
-    if pending_scope in ("run", "export"):
-        st.session_state["analysis_scope"] = _RUN if pending_scope == "run" else _EXPORT
+    pending_scope = {"run": _RUN, "export": _EXPORT, "coronal": _CORONAL}.get(pending_scope)
+    if pending_scope:
+        st.session_state["analysis_scope"] = pending_scope
     stored = st.session_state.get("analysis_scope")
     if stored is not None and stored not in _SCOPES:
         st.session_state.pop("analysis_scope", None)
@@ -172,6 +184,7 @@ def render() -> None:
     # The Analysis folio is enough; the view below must not add its own.
     st.session_state["_embedded_header"] = True
     if scope == _RUN:
+        _coronal_pointer()
         page_pipeline.render()
     elif scope == _CORONAL:
         page_coronal.render()
@@ -181,3 +194,14 @@ def render() -> None:
         page_pool.render(show_header=False, mode="accuracy")
     else:
         page_export.render(mode="analysis")
+
+
+def _coronal_pointer() -> None:
+    """Trial Explorer reads side views; say so on a front or back video."""
+    if not page_coronal.is_coronal(state.get_source()):
+        return
+    st.warning("This video looks filmed from the front or the back. The joint angles and "
+               "cycles below are made for side views and are not valid here.")
+    if st.button("Open Front / back view", type="primary", key="to_coronal"):
+        st.session_state["_pending_analysis_scope"] = "coronal"
+        st.rerun()

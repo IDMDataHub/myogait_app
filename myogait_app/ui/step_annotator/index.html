@@ -11,8 +11,8 @@ body { margin:0; background:var(--paper); color:var(--ink);
        font:14px/1.4 "Helvetica Neue",Helvetica,Arial,sans-serif; }
 #stage { outline:none; border:2px solid var(--line); }
 #stage:focus { border-color:var(--ink); }
-#views { display:flex; background:#000; justify-content:center; }
-#views canvas { display:block; height:auto; min-width:0; }
+#views { display:flex; background:#000; justify-content:center; overflow:hidden; }
+#views canvas { display:block; height:100%; width:auto; }
 #bar { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center;
        padding:6px 10px; background:var(--panel); border-top:1px solid var(--line); }
 #time { font-variant-numeric:tabular-nums; font-weight:700; min-width:13em; }
@@ -29,9 +29,11 @@ button.left { border-left:6px solid var(--left); }
 button.right { border-right:6px solid var(--right); }
 #save { background:var(--accent); font-weight:700; margin-left:auto; padding:5px 18px; }
 kbd { font:12px ui-monospace,monospace; border:1px solid var(--muted); padding:0 4px; }
-#status { color:var(--muted); }
+#status { color:var(--muted); font-variant-numeric:tabular-nums; }
 #status.dirty { color:var(--red); font-weight:700; }
 #help { color:var(--muted); margin:8px 0 0; font-size:13px; }
+#help summary { cursor:pointer; color:var(--ink); }
+button[aria-pressed=true] { background:var(--ink); color:var(--paper); }
 </style>
 </head>
 <body>
@@ -52,6 +54,8 @@ kbd { font:12px ui-monospace,monospace; border:1px solid var(--muted); padding:0
   <button data-do="confirm" id="confirm" title="Enter">Confirm</button>
   <button data-do="delete" id="delete" title="Delete">Delete</button>
   <button data-do="undo" id="undo" title="Ctrl + Z">Undo</button>
+  <button data-do="zoom" id="zoom" title="Z" aria-pressed="false">Zoom feet</button>
+  <button data-do="light" id="light" title="B" aria-pressed="false">Brighter</button>
 </div>
 <div class="row">
   <button class="left" data-set="left_hs"><kbd>1</kbd> Left heel strike</button>
@@ -61,11 +65,13 @@ kbd { font:12px ui-monospace,monospace; border:1px solid var(--muted); padding:0
   <span id="status" role="status"></span>
   <button data-do="save" id="save">Save and compute</button>
 </div>
-<p id="help">Click the picture, then use the keyboard:
-<kbd>←</kbd> <kbd>→</kbd> one frame, with <kbd>Shift</kbd> ten;
-<kbd>Space</kbd> play at half speed; <kbd>Tab</kbd> next event, <kbd>Shift</kbd>+<kbd>Tab</kbd> previous;
-<kbd>1</kbd>–<kbd>4</kbd> set or move an event here; <kbd>Enter</kbd> confirm and go to the next;
-<kbd>Delete</kbd> remove; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo; <kbd>Esc</kbd> leave the keyboard mode.</p>
+<details id="help"><summary>Keyboard: click the picture first. <kbd>Tab</kbd> next event,
+<kbd>←</kbd> <kbd>→</kbd> one frame, <kbd>1</kbd>–<kbd>4</kbd> set, <kbd>Enter</kbd> confirm. All shortcuts</summary>
+<kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> ten frames; <kbd>Space</kbd> play at half speed;
+<kbd>Shift</kbd>+<kbd>Tab</kbd> previous event; <kbd>1</kbd>–<kbd>4</kbd> set an event on this picture, or
+move the one nearby; <kbd>Enter</kbd> confirm and go to the next; <kbd>Delete</kbd> remove;
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> undo; <kbd>Z</kbd> zoom on the feet; <kbd>B</kbd> brighter;
+<kbd>Esc</kbd> leave the keyboard mode. A triangle can also be dragged.</details>
 <script>
 "use strict";
 const KEYS = ["left_hs", "left_to", "right_hs", "right_to"];
@@ -79,6 +85,7 @@ const height = () => send("streamlit:setFrameHeight",
   {height: Math.ceil(document.body.getBoundingClientRect().height) + 4});
 
 let A = null, token = null, events = [], undo = [], cur = 0, selected = null;
+let zoom = 1, light = 0;
 let dirty = false, playing = null, drag = null, painted = 0, saveId = 0;
 const cache = new Map();
 
@@ -103,12 +110,15 @@ async function paint() {
   if (ticket !== painted) return;            // the user has already moved on
   $("body").getContext("2d").drawImage(images[0], 0, 0);
   const c = $("feet"), g = c.getContext("2d");
-  g.drawImage(images[1], 0, 0);
-  const f = A.feet[i];
+  const f = A.feet[i], W = c.width, H = c.height;
+  // zoomed: a smaller window, centred between the feet and kept in the picture
+  const mid = (a, b) => f ? Math.min(Math.max((a + b) / 2 - .5 / zoom, 0), 1 - 1 / zoom) : (1 - 1 / zoom) / 2;
+  const ox = mid(f && f[0], f && f[2]), oy = mid(f && f[1], f && f[3]);
+  g.drawImage(images[1], ox * W, oy * H, W / zoom, H / zoom, 0, 0, W, H);
   if (f) for (const [x, y, t, color] of [[f[0], f[1], "L", css("--left")], [f[2], f[3], "R", css("--right")]]) {
-    const px = Math.min(Math.max(x * c.width, 16), c.width - 16);
+    const px = Math.min(Math.max((x - ox) * zoom * W, 16), W - 16);
     // under the foot, so that the tag never hides it
-    const py = Math.min(y * c.height + c.height * 0.2, c.height - 16);
+    const py = Math.min(Math.max((y - oy) * zoom * H + zoom * H * 0.2, 16), H - 16);
     g.fillStyle = color; g.fillRect(px - 13, py - 13, 26, 26);
     g.strokeStyle = "#fff"; g.lineWidth = 2; g.strokeRect(px - 13, py - 13, 26, 26);
     g.fillStyle = "#fff"; g.font = "bold 18px Arial"; g.textAlign = "center";
@@ -137,7 +147,13 @@ function timeline() {
   const g = c.getContext("2d"), r = drag ? drag.range : range();
   g.scale(ratio, ratio);
   g.fillStyle = css("--panel"); g.fillRect(0, 0, w, h);
-  g.fillStyle = css("--paper");               // the stretches that are analysed
+  if (A.passes.length) {                      // hatched: walking that is not analysed
+    g.save(); g.beginPath(); g.rect(LABEL_W, 0, w - LABEL_W, 4 * ROW_H); g.clip();
+    g.strokeStyle = css("--muted"); g.lineWidth = 1; g.globalAlpha = .55; g.beginPath();
+    for (let q = LABEL_W - 4 * ROW_H; q < w; q += 9) { g.moveTo(q, 4 * ROW_H); g.lineTo(q + 4 * ROW_H, 0); }
+    g.stroke(); g.restore();
+  }
+  g.fillStyle = css("--paper");               // plain: what is analysed
   for (const [a, b] of A.passes) {
     const x0 = Math.max(xOf(a, r, w), LABEL_W), x1 = Math.min(xOf(b, r, w), w);
     if (x1 > x0) g.fillRect(x0, 0, x1 - x0, 4 * ROW_H);
@@ -191,10 +207,22 @@ function refresh() {
   $("delete").disabled = !selected;
   $("undo").disabled = !undo.length;
   const todo = events.filter(e => !e.checked).length;
+  const out = A.passes.length ? events.filter(e => !A.passes.some(([a, b]) => e.frame >= a && e.frame <= b)).length : 0;
   $("status").textContent = `${events.length} events` + (todo ? `, ${todo} to check` : "") +
+                            (out ? `, ${out} in the hatched part (not used)` : "") +
                             (dirty ? " · not saved" : "");
   $("status").classList.toggle("dirty", dirty);
-  timeline(); paint();
+  store(); timeline(); paint();
+}
+// Work in progress survives a page change or a refresh, in this tab only.
+const vault = {
+  get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
+};
+const draftKey = () => "myogait-steps:" + A.recording;
+const seenKey = () => "myogait-steps-seen:" + A.recording;
+function store() {
+  if (!playing) vault.set(draftKey(), {mode: A.mode, token, dirty, first: A.first, events});
 }
 function go(i) { cur = Math.max(0, Math.min(A.count - 1, Math.round(i))); refresh(); }
 function remember() {
@@ -242,16 +270,22 @@ const actions = {
   confirm: () => { if (selected && !selected.checked) { remember(); selected.checked = true; } jump(1); refresh(); },
   delete: () => { if (!selected) return; remember(); events.splice(events.indexOf(selected), 1); selected = null; refresh(); },
   undo: () => { const u = undo.pop(); if (!u) return; events = u.events; selected = null; dirty = true; go(u.cur); },
+  zoom: () => { zoom = zoom === 1 ? 1.8 : 1; $("zoom").setAttribute("aria-pressed", zoom > 1); paint(); },
+  light: () => {
+    light = (light + 1) % 3;
+    $("views").style.filter = ["", "brightness(1.6)", "brightness(2.4)"][light];
+    $("light").setAttribute("aria-pressed", light > 0);
+  },
   save: () => {
     const out = {};
     for (const k of KEYS) out[k] = events.filter(e => e.key === k)
       .map(e => ({frame: e.frame + A.first, time: e.time, source: e.source, checked: e.checked}));
     dirty = false; refresh();
     send("streamlit:setComponentValue", {dataType: "json",
-      value: {token, save_id: `${Date.now()}-${++saveId}`, events: out}});
+      value: {token, save_id: `${Date.now()}-${++saveId}`, events: out, seen: !!vault.get(seenKey())}});
   },
 };
-function run(name) { if (name !== "play") stop(); actions[name](); }
+function run(name) { if (!["play", "zoom", "light"].includes(name)) stop(); actions[name](); }
 
 // ------------------------------------------------------------------ inputs
 $("stage").addEventListener("keydown", ev => {
@@ -265,6 +299,8 @@ $("stage").addEventListener("keydown", ev => {
   else if (ev.key === "Tab") name = ev.shiftKey ? "previous" : "tab";
   else if (ev.key === "Enter") name = "confirm";
   else if (ev.key === "Delete" || ev.key === "Backspace") name = "delete";
+  else if (ev.key.toLowerCase() === "z") name = "zoom";
+  else if (ev.key.toLowerCase() === "b") name = "light";
   else if (ev.key === "Escape") { stop(); $("play").focus(); return; }
   else {
     // the physical key too: on a French keyboard, 1 to 4 need Shift
@@ -274,16 +310,24 @@ $("stage").addEventListener("keydown", ev => {
   }
   if (name) { ev.preventDefault(); run(name); }
 });
-document.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+function focusStage() {
+  $("stage").focus({preventScroll: true});
+}
+document.querySelectorAll("button").forEach(b => b.addEventListener("click", ev => {
   if (!A) return;
   if (b.dataset.set) { stop(); setEvent(b.dataset.set); } else run(b.dataset.do);
+  if (ev.detail > 0) focusStage();           // clicked, not pressed from the keyboard
 }));
-$("views").addEventListener("click", () => $("stage").focus());
+$("views").addEventListener("click", () => {
+  focusStage();
+  try { window.frameElement.scrollIntoView({block: "end", behavior: "smooth"}); } catch (e) { /* embedded */ }
+});
+$("help").addEventListener("toggle", height);
 $("overview").addEventListener("input", ev => { stop(); go(+ev.target.value); });
 const line = $("line");
 line.addEventListener("pointerdown", ev => {
   if (!A) return;
-  stop(); $("stage").focus(); line.setPointerCapture(ev.pointerId);
+  stop(); focusStage(); line.setPointerCapture(ev.pointerId);
   const w = line.clientWidth, r = range(), e = hit(ev.offsetX, ev.offsetY, r, w);
   drag = {range: r, event: e, moved: false, x: ev.offsetX};
   if (e) { selected = e; cur = e.frame; } else cur = frameOf(ev.offsetX, r, w);
@@ -303,7 +347,18 @@ line.addEventListener("pointermove", ev => {
 });
 for (const type of ["pointerup", "pointercancel"])
   line.addEventListener(type, () => { if (drag) { drag = null; refresh(); } });
-window.addEventListener("resize", () => { if (A) { timeline(); height(); } });
+// The pictures take what the window leaves once the controls are placed.
+function layout() {
+  let room = 760;
+  try { room = window.parent.innerHeight; } catch (e) { /* embedded elsewhere */ }
+  const views = $("views"), rest = document.body.getBoundingClientRect().height - views.clientHeight;
+  const ratio = (A.body_size[0] + A.feet_size[0]) / A.feet_size[1];
+  const h = Math.round(Math.min(Math.max(room - rest - 70, 230), 620, $("stage").clientWidth / ratio));
+  if (Math.abs(h - views.clientHeight) > 1) views.style.height = h + "px";
+  timeline(); height();
+}
+window.addEventListener("resize", () => { if (A) layout(); });
+try { window.parent.addEventListener("resize", () => { if (A) layout(); }); } catch (e) { /* embedded */ }
 
 // --------------------------------------------------------------- Streamlit
 window.addEventListener("message", ev => {
@@ -313,20 +368,22 @@ window.addEventListener("message", ev => {
   for (const [name, value] of Object.entries(args.colors)) document.documentElement.style.setProperty("--" + name, value);
   if (args.token !== token) {
     token = args.token; undo = []; dirty = false; selected = null; stop(); cache.clear();
-    events = KEYS.flatMap(key => (args.events[key] || []).map(e =>
+    const draft = vault.get(draftKey());
+    const usable = draft && draft.mode === args.mode && draft.first === args.first &&
+      (draft.token === token || !args.fresh) && (draft.dirty || !args.saved);
+    if (usable) { events = draft.events; dirty = draft.dirty || !args.saved && draft.events.some(e => e.checked); }
+    else events = KEYS.flatMap(key => (args.events[key] || []).map(e =>
       ({key, frame: e.frame - args.first, time: e.time, source: e.source, checked: e.checked})));
     sort();
     cur = events.length ? events[0].frame : (args.passes.length ? args.passes[0][0] : 0);
     for (const [id, size] of [["body", args.body_size], ["feet", args.feet_size]]) {
       $(id).width = size[0]; $(id).height = size[1];
-      // both canvases keep one height whatever the page width
-      $(id).style.flex = `0 1 ${size[0]}px`;
-      $(id).style.maxWidth = 100 * size[0] / (args.body_size[0] + args.feet_size[0]) + "%";
     }
     $("overview").max = args.count - 1;
     selected = events[0] || null;
   }
-  refresh(); height(); setTimeout(height, 60);
+  if (args.seen) vault.set(seenKey(), true);
+  refresh(); layout(); setTimeout(layout, 80);
 });
 send("streamlit:componentReady", {apiVersion: 1});
 </script>

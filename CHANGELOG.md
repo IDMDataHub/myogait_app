@@ -10,9 +10,21 @@ is Romain Feigean.
 - **Analysis → Front / back view**: for walks filmed from the front or the
   back, step through the video, correct the automatic heel strikes and toe offs
   or set them from nothing, and read step width, double support, trunk sway and
-  pelvic obliquity (exploratory) before and after. Keyboard driven; annotations
-  download as JSON (to resume) and CSV. Needs a myogait with
+  pelvic obliquity (exploratory). Keyboard driven, with a zoom on the feet.
+  Work in progress survives a page change or a browser refresh. Steps are saved
+  as JSON (it only reopens on the same video), CSV, and inside the exported
+  recording; results as CSV and a one-page PDF; several recordings make a
+  cohort with means per condition. An annotation is marked blind only if it was
+  made before the automatic detection was displayed. Needs a myogait with
   `analyze_coronal`; the view says so on an older one.
+- Trial Explorer warns when the video is a front or back view, where its joint
+  angles are not valid.
+
+### Fixed
+- Expired uploads and jobs were purged only when the server started, or when
+  someone pressed the button on New assessment: on a server that ran for weeks,
+  videos could stay past the retention window. Now checked hourly, when the app
+  is used.
 
 ## 0.11.2 — 2026-11-12 (Frédéric Fer)
 

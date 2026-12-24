@@ -85,6 +85,29 @@ extraction or a C3D import register for pairing today.
 """,
     ),
     (
+        "Check the steps of a front or back view",
+        """
+Filmed from the front or the back, a heel strike can be hard to see and a toe
+off can be missed. *Analysis → "Front / back view"* lets you check every step.
+
+1. **Load** the extraction of the video, and enter the person's height
+   (sidebar, *Subject*) to read lengths in centimetres.
+2. **Choose how to start.** *Correct the automatic detection* is faster.
+   *Start from nothing* hides that detection until you ask for it: use it to
+   judge the detection, because corrections stay close to what was proposed.
+3. **Go through the steps.** `Tab` next event, `←` `→` one frame, `1`–`4` put an
+   event on this picture, `Enter` confirm. `Z` zooms on the feet, `B` brightens.
+4. **Save and compute**, then download the steps, the parameters or the PDF.
+   Add the recording to the cohort to compare several people or conditions.
+
+**Only heel strikes visible?** Set those alone: step width and trunk sway are
+still computed, double support is left empty.
+
+**What is kept.** The steps stay in this session and in this browser tab. The
+JSON file is the lasting copy; it opens only on the same video.
+""",
+    ),
+    (
         "Method validation: status",
         """
 **Method validation is frozen while its next scope is discussed with Frédéric

@@ -801,6 +801,11 @@ def _export_pivot(result: PipelineResult) -> dict:
     from .sidebar import K_STUDY_EDIT
 
     data = copy.deepcopy(result.data)
+    source = state.get_source()
+    work = st.session_state.get(f"cor_work_{source.key}") if source else None
+    if work and work.get("annotation"):
+        # steps set by hand on the Front / back view, offered again on loading
+        data["coronal_annotation"] = work["annotation"]
     return apply_study(data, st.session_state.get(K_STUDY_EDIT))
 
 

@@ -12,6 +12,7 @@ is undone here just as ``analyze_coronal`` undoes it.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 from dataclasses import dataclass, field
@@ -29,11 +30,32 @@ EVENT_LABELS = {
 #: of one type are a full stride apart, so this cannot bridge two steps.
 MATCH_S = 0.25
 MAX_FRAMES = 5400
-_BUDGET_BYTES = 60_000_000
+#: Pictures of one recording, held in the server's memory for each user.
+MAX_BYTES = 60_000_000
 
 
 class VideoMismatch(ValueError):
     """The video is not the one these landmarks were extracted from."""
+
+
+class OtherRecording(ValueError):
+    """The annotation file was made on another video."""
+
+
+def video_fingerprint(path: str | Path) -> str:
+    """Identify a video by its content, so that a renamed file is recognised.
+
+    Reads the size and both ends only: enough to tell recordings apart, and
+    instant on a file of several gigabytes.
+    """
+    path, block = Path(path), 1 << 20
+    size = path.stat().st_size
+    digest = hashlib.sha256(str(size).encode())
+    with path.open("rb") as handle:
+        digest.update(handle.read(block))
+        handle.seek(max(0, size - block))
+        digest.update(handle.read(block))
+    return digest.hexdigest()[:16]
 
 
 # ------------------------------------------------------------------ pictures
@@ -51,6 +73,8 @@ class FrameStrip:
     #: Per frame ``[left_x, left_y, right_x, right_y]`` of the anatomical feet
     #: in the close-up, 0-1, or None where they are not tracked.
     feet: list = field(default_factory=list)
+    #: ``video_fingerprint`` of the video, set by the caller.
+    recording: str = ""
 
 
 def _tracks(data: dict, names: tuple[str, ...]) -> tuple[int, int, dict]:
@@ -127,7 +151,8 @@ def build_strip(data: dict, video: str | Path) -> FrameStrip:
     hip_x, ankle_y = _smooth(hips[:, 0], window), _smooth(ankles[:, 1], window)
 
     # the longer the recording, the smaller the pictures
-    scale, quality = (1.0, 82) if count <= 1500 else (0.75, 75)
+    scale, quality = ((1.0, 82) if count <= 1200 else (0.75, 75) if count <= 2700
+                      else (0.6, 65))
     body_size = (int(300 * scale), int(480 * scale))
     feet_size = (int(640 * scale), int(480 * scale))
     capture = cv2.VideoCapture(str(video))
@@ -159,7 +184,7 @@ def build_strip(data: dict, video: str | Path) -> FrameStrip:
                 chunks.append(encoded)
                 total += len(encoded)
                 offsets.append(total)
-            if total > 2 * _BUDGET_BYTES:
+            if total > MAX_BYTES:
                 raise ValueError("This recording is too heavy to annotate at once. "
                                  "Trim the video first.")
             cx, cy, w, h, _ = boxes[1]
@@ -209,22 +234,44 @@ def count_events(events: dict) -> int:
 
 
 def order_warnings(events: dict) -> list[str]:
-    """Places where one foot does not alternate heel strike and toe off."""
-    found = []
+    """What prevents double support, or looks like a forgotten or misplaced event.
+
+    One message per kind of problem: annotating heel strikes only, because toe
+    offs cannot be seen, is a legitimate choice and not one error per stride.
+    """
+    found, spots = [], []
+    names = {"hs": "heel strike", "to": "toe off"}
+    for kind, other in (("to", "hs"), ("hs", "to")):
+        bare = [side for side in ("left", "right")
+                if events.get(f"{side}_{other}") and not events.get(f"{side}_{kind}")]
+        if bare:
+            found.append(f"No {names[kind]} set for the {' and the '.join(bare)} foot: "
+                         "double support needs them; what does not depend on them is "
+                         "still computed.")
     for side in ("left", "right"):
-        rows = sorted([(e["time"], kind) for kind in ("hs", "to")
-                       for e in events.get(f"{side}_{kind}") or []])
-        names = {"hs": "heel strikes", "to": "toe offs"}
+        if not (events.get(f"{side}_hs") and events.get(f"{side}_to")):
+            continue
+        rows = sorted((e["time"], kind) for kind in ("hs", "to")
+                      for e in events[f"{side}_{kind}"])
         for (t0, a), (t1, b) in zip(rows, rows[1:]):
             # a longer silence is a turn or a stop, not a forgotten event
             if a == b and t1 - t0 < 2.5:
-                missing = "toe off" if a == "hs" else "heel strike"
-                found.append(f"{side.capitalize()} foot: two {names[a]} in a row at "
-                             f"{t0:.2f} s and {t1:.2f} s, without a {missing} between them.")
+                missing = names["to" if a == "hs" else "hs"]
+                spots.append((t0, f"{side} foot, no {missing} between {t0:.2f} and {t1:.2f} s"))
             elif a != b and t1 - t0 < 0.1:
-                found.append(f"{side.capitalize()} foot: heel strike and toe off only "
-                             f"{1000 * (t1 - t0):.0f} ms apart at {t0:.2f} s.")
+                spots.append((t0, f"{side} foot, heel strike and toe off only "
+                                  f"{1000 * (t1 - t0):.0f} ms apart at {t0:.2f} s"))
+    if spots:
+        spots = [text for _, text in sorted(spots)]
+        more = f"; and {len(spots) - 3} more" if len(spots) > 3 else ""
+        found.append("To check: " + "; ".join(spots[:3]) + more + ".")
     return found
+
+
+def outside(events: dict, passes: list[dict]) -> int:
+    """Events outside the straight walking that ``analyze_coronal`` uses."""
+    return sum(not any(p["start_s"] - 1e-3 <= e["time"] <= p["end_s"] + 1e-3 for p in passes)
+               for key in EVENT_KEYS for e in events.get(key) or [])
 
 
 def compare_events(auto: dict, manual: dict) -> list[dict]:
@@ -254,18 +301,28 @@ def compare_events(auto: dict, manual: dict) -> list[dict]:
 
 
 # --------------------------------------------------------------------- files
-def make_annotation(events: dict, *, video: str, fps: float, n_frames: int,
-                    rater: str = "", mode: str = "corrected") -> dict:
-    return {"schema": SCHEMA, "video": video, "fps": fps, "n_frames": n_frames,
-            "rater": rater, "mode": mode, "events": clean_events(events, fps)}
+def make_annotation(events: dict, *, video: str, recording: str, fps: float,
+                    n_frames: int, rater: str = "", mode: str = "corrected",
+                    blind: bool = False, study: dict | None = None) -> dict:
+    """``mode`` is where it started from, ``blind`` whether every event was set
+    before the annotator saw the automatic detection of this recording."""
+    return {"schema": SCHEMA, "video": video, "recording": recording, "fps": fps,
+            "n_frames": n_frames, "rater": rater, "mode": mode, "blind": bool(blind),
+            "study": {k: str(v) for k, v in (study or {}).items() if v not in (None, "")},
+            "events": clean_events(events, fps)}
 
 
 def dumps(annotation: dict) -> bytes:
     return json.dumps(annotation, indent=1, ensure_ascii=False).encode("utf-8")
 
 
-def loads(raw: bytes, *, fps: float, first: int, last: int) -> dict:
-    """Read an annotation file, refusing one that belongs to another video."""
+def loads(raw: bytes, *, fps: float, first: int, last: int,
+          recording: str | None = None) -> dict:
+    """Read an annotation file, refusing one that belongs to another video.
+
+    *recording* is the fingerprint of the video at hand; None accepts any video
+    of the same rate and length, for a user who knows it is the same walk.
+    """
     try:
         annotation = json.loads(raw)
         schema, events = annotation["schema"], annotation["events"]
@@ -280,22 +337,29 @@ def loads(raw: bytes, *, fps: float, first: int, last: int) -> dict:
     if abs(their_fps - fps) > 0.01:
         raise ValueError(f"These annotations were made at {their_fps:g} frames per "
                          f"second, this recording runs at {fps:g}.")
-    outside = [e["frame"] for k in EVENT_KEYS for e in cleaned[k]
-               if not first <= e["frame"] <= last]
-    if outside:
-        raise ValueError(f"{len(outside)} event(s) fall outside this recording: "
+    beyond = [e["frame"] for k in EVENT_KEYS for e in cleaned[k]
+              if not first <= e["frame"] <= last]
+    if beyond:
+        raise ValueError(f"{len(beyond)} event(s) fall outside this recording: "
                          "the file belongs to another video.")
-    return {**annotation, "events": cleaned}
+    if recording is not None and annotation.get("recording") != recording:
+        raise OtherRecording(f"This file was made on another video "
+                             f"({annotation.get('video') or 'unnamed'}).")
+    mode = "blank" if annotation.get("mode") == "blank" else "corrected"
+    return {**annotation, "events": cleaned, "mode": mode,
+            "blind": mode == "blank" and annotation.get("blind") is True,
+            "rater": str(annotation.get("rater") or "")[:40]}
 
 
 def events_csv(annotation: dict) -> bytes:
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(["video", "rater", "side", "event", "frame", "time_s", "source", "checked"])
+    writer.writerow(["video", "patient_id", "condition", "rater", "side", "event", "frame", "time_s", "source", "checked"])
     rows = [(e["frame"], key, e) for key in EVENT_KEYS for e in annotation["events"][key]]
     for frame, key, e in sorted(rows, key=lambda r: (r[0], r[1])):
         side, kind = key.split("_")
-        writer.writerow([annotation["video"], annotation["rater"], side,
+        writer.writerow([annotation["video"], annotation["study"].get("patient_id", ""),
+                         annotation["study"].get("condition", ""), annotation["rater"], side,
                          "heel_strike" if kind == "hs" else "toe_off", frame,
                          f"{e['time']:.4f}", e["source"], int(e["checked"])])
     return out.getvalue().encode("utf-8")
@@ -334,3 +398,52 @@ def parameter_rows(result: dict | None) -> list[dict]:
         (pelvis_group, "Drop during right stance", "°",
          pelvis.get("contralateral_drop_right_stance_deg")),
     )]
+
+
+# -------------------------------------------------------------------- cohort
+def cohort_row(annotation: dict, result: dict) -> dict:
+    """One recording as one line: who, how annotated, then every parameter."""
+    study = annotation["study"]
+    row = {"patient_id": study.get("patient_id", ""), "group": study.get("group", ""),
+           "condition": study.get("condition", ""), "video": annotation["video"],
+           "view": result["view"], "annotator": annotation["rater"],
+           "mode": annotation["mode"], "blind": annotation["blind"],
+           "events": count_events(annotation["events"])}
+    for p in parameter_rows(result):
+        unit = f" ({p['unit']})" if p["unit"] else ""
+        row[f"{p['group']}: {p['parameter']}{unit}"] = p["value"]
+    return row
+
+
+def cohort_summary(rows: list[dict]) -> list[dict]:
+    """Mean, SD and number of patients per condition.
+
+    A patient with several recordings of one condition counts once, with their
+    mean; recordings without a patient ID are each taken as one person.
+    """
+    names = list(dict.fromkeys(k for r in rows for k in r if ": " in k))
+    out = []
+    for condition in sorted({r["condition"] for r in rows}):
+        people: dict = {}
+        for i, r in enumerate(rows):
+            if r["condition"] == condition:
+                people.setdefault(r["patient_id"] or i, []).append(r)
+        for name in names:
+            means = [float(np.mean(v)) for v in (
+                [r[name] for r in person if r.get(name) is not None]
+                for person in people.values()) if v]
+            if means:
+                out.append({"condition": condition or "unspecified", "parameter": name,
+                            "mean": round(float(np.mean(means)), 2),
+                            "sd": round(float(np.std(means, ddof=1)), 2) if len(means) > 1 else None,
+                            "patients": len(means)})
+    return out
+
+
+def rows_csv(rows: list[dict]) -> bytes:
+    out = io.StringIO()
+    writer = csv.DictWriter(out, list(dict.fromkeys(k for r in rows for k in r)),
+                            lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue().encode("utf-8")

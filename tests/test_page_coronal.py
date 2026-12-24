@@ -45,7 +45,13 @@ def _strip(data):
     return FrameStrip(0, n, b"", [0] * (2 * n + 1), (300, 480), (640, 480), [None] * n)
 
 
-def _run(monkeypatch, tmp_path, data, *, video=True, answer=None):
+def _video(tmp_path):
+    path = tmp_path / "walk.mp4"
+    path.write_bytes(b"x")
+    return path
+
+
+def _run(monkeypatch, tmp_path, data, *, video=True, answer=None, begin="corrected"):
     pytest.importorskip("streamlit")
     pytest.importorskip("myogait.coronal")
     from streamlit.testing.v1 import AppTest
@@ -60,8 +66,7 @@ def _run(monkeypatch, tmp_path, data, *, video=True, answer=None):
 
     monkeypatch.setattr(step_annotator, "step_annotator", fake)
     monkeypatch.setattr(page_coronal.an, "build_strip", lambda d, v: _strip(d))
-    path = tmp_path / "walk.mp4"
-    path.write_bytes(b"x")
+    path = _video(tmp_path)
     app = AppTest.from_file(str(APP_PY), default_timeout=90)
     app.session_state[state.K_SOURCE] = state.Source(
         kind="video" if video else "json", name="walk.mp4 [sapiens2]", data=data,
@@ -70,7 +75,20 @@ def _run(monkeypatch, tmp_path, data, *, video=True, answer=None):
     app.session_state["analysis_scope"] = "Front / back view"
     app.run()
     assert not app.exception
+    if begin and any(b.key == f"cor_begin_{begin}" for b in app.button):
+        assert not seen                 # nothing automatic before the choice
+        app.button(key=f"cor_begin_{begin}").click().run()
+        assert not app.exception
     return app, seen
+
+
+def _table(app):
+    """The table holding every parameter."""
+    return next(d.value for d in app.dataframe if "Parameter" in d.value and "Group" in d.value)
+
+
+def _has(app, key) -> bool:
+    return any(b.key == key for b in app.button)
 
 
 def _texts(app) -> str:
@@ -78,22 +96,34 @@ def _texts(app) -> str:
                      for e in getattr(app, kind))
 
 
-def _save(change=lambda events: events):
+def _save(change=lambda events: events, seen=False):
     def answer(events, kwargs):
-        return {"token": kwargs["token"], "save_id": "1", "events": change(events)}
+        value = change(events)
+        return {"token": kwargs["token"], "save_id": repr(value), "seen": seen, "events": value}
     return answer
+
+
+def _by_hand(events=None, shift=0):
+    """A plausible annotation of ``_walk``."""
+    out = {}
+    for side, delay in (("left", 0.0), ("right", STRIDE / 2)):
+        for kind, share in (("hs", 0.0), ("to", 0.6)):
+            times = [delay + (k + share) * STRIDE for k in range(1, 6)]
+            out[f"{side}_{kind}"] = [{"frame": round(t * FPS) + shift, "source": "manual",
+                                      "checked": True} for t in times]
+    return out
 
 
 def test_automatic_events_are_proposed(monkeypatch, tmp_path):
     app, seen = _run(monkeypatch, tmp_path, _walk())
     assert all(len(seen["events"][k]) >= 3 for k in seen["events"])
-    assert seen["passes"]
+    assert seen["passes"] and seen["seen"]
     assert "Save and compute" in _texts(app)
 
 
 def test_saving_unchanged_events_changes_no_result(monkeypatch, tmp_path):
     app, _ = _run(monkeypatch, tmp_path, _walk(), answer=_save())
-    table = app.dataframe[0].value
+    table = _table(app)
     assert len(table) == 16
     assert (table["Difference"].dropna() == 0).all()
 
@@ -103,32 +133,127 @@ def test_result_is_what_analyze_coronal_gives(monkeypatch, tmp_path):
 
     from myogait_app import annotation as an
 
-    given = {}
-
-    def later(events):
-        given["events"] = {
-            k: [{"frame": e["frame"] + (2 if k.endswith("to") else 0), "source": "manual",
-                 "checked": True} for e in v] for k, v in events.items()}
-        return given["events"]
-
     data = _walk()
-    app, _ = _run(monkeypatch, tmp_path, data, answer=_save(later))
+    app, _ = _run(monkeypatch, tmp_path, data, answer=_save(lambda e: _by_hand()))
     direct = an.parameter_rows(analyze_coronal(
         data, events={k: [{"time": e["frame"] / FPS} for e in v]
-                      for k, v in given["events"].items()}))
-    table = app.dataframe[0].value
-    np.testing.assert_allclose(table["Annotated"].astype(float),
+                      for k, v in _by_hand().items()}))
+    np.testing.assert_allclose(_table(app)["Annotated"].astype(float),
                                [np.nan if r["value"] is None else r["value"] for r in direct])
-    support = table[table["Parameter"] == "Mean duration"]["Difference"].iloc[0]
-    assert support > 30
 
 
-def test_blank_mode_never_shows_the_automatic_result_first(monkeypatch, tmp_path):
-    app, seen = _run(monkeypatch, tmp_path, _walk())
-    app.radio(key="cor_mode_coronal-fixture").set_value("Start from nothing").run()
+def test_blank_annotation_stays_blind_until_the_reveal(monkeypatch, tmp_path):
+    given = {"shift": 0}
+    app, seen = _run(monkeypatch, tmp_path, _walk(), begin="blank",
+                     answer=_save(lambda e: _by_hand(shift=given["shift"])))
+    work = app.session_state["cor_work_coronal-fixture"]
+    assert not seen["seen"]
+    assert work["annotation"]["blind"] and work["annotation"]["mode"] == "blank"
+    assert "Automatic" not in _table(app)
+    assert not any("Matched" in d.value for d in app.dataframe)
+    app.button(key="cor_reveal").click().run()
     assert not app.exception
-    assert all(v == [] for v in seen["events"].values())
-    assert not app.dataframe
+    assert "Automatic" in _table(app)
+    assert any("Matched" in d.value for d in app.dataframe)
+    # nothing changed since: the annotation is still independent
+    assert app.session_state["cor_work_coronal-fixture"]["annotation"]["blind"]
+    given["shift"] = 1
+    app.run()
+    assert not app.session_state["cor_work_coronal-fixture"]["annotation"]["blind"]
+
+
+def test_not_blind_when_the_browser_showed_the_detection_before(monkeypatch, tmp_path):
+    app, _ = _run(monkeypatch, tmp_path, _walk(), begin="blank",
+                  answer=_save(lambda e: _by_hand(), seen=True))
+    assert not app.session_state["cor_work_coronal-fixture"]["annotation"]["blind"]
+
+
+def test_heel_strikes_only_still_gives_step_width(monkeypatch, tmp_path):
+    def strikes(events):
+        return {k: v if k.endswith("hs") else [] for k, v in _by_hand().items()}
+
+    app, _ = _run(monkeypatch, tmp_path, _walk(), answer=_save(strikes))
+    assert len([w for w in app.warning if "toe off" in str(w.value)]) == 1
+    values = {m.label: m.value for m in app.metric}
+    assert values["Double support"] == "–"
+    assert values["Step width, % of height"] != "–"
+
+
+def test_resuming_restores_annotator_and_mode(monkeypatch, tmp_path):
+    from myogait_app import annotation as an
+
+    data = _walk()
+    data["coronal_annotation"] = an.make_annotation(
+        _by_hand(), video="walk.mp4", recording=an.video_fingerprint(_video(tmp_path)), fps=FPS,
+        n_frames=len(data["frames"]), rater="JX", mode="blank", blind=True)
+    app, seen = _run(monkeypatch, tmp_path, data, begin="held")
+    annotation = app.session_state["cor_work_coronal-fixture"]["annotation"]
+    assert (annotation["rater"], annotation["mode"], annotation["blind"]) == ("JX", "blank", True)
+    assert [e["frame"] for e in seen["events"]["left_hs"]] == [
+        e["frame"] for e in _by_hand()["left_hs"]]
+
+
+def test_annotation_of_another_video_needs_a_confirmation(monkeypatch, tmp_path):
+    from myogait_app import annotation as an
+
+    data = _walk()
+    data["coronal_annotation"] = an.make_annotation(
+        _by_hand(), video="other.mp4", recording="0123", fps=FPS, n_frames=240)
+    app, seen = _run(monkeypatch, tmp_path, data, begin="held")
+    assert "made on another video (other.mp4)" in _texts(app)
+    assert not seen
+
+
+def test_cohort_and_general_export(monkeypatch, tmp_path):
+    from myogait_app.ui import page_coronal
+
+    app, _ = _run(monkeypatch, tmp_path, _walk(), answer=_save(lambda e: _by_hand()))
+    app.button(key="cor_cohort_add").click().run()
+    assert not app.exception
+    assert len(app.session_state[page_coronal.K_COHORT]) == 1
+    assert not _has(app, "cor_cohort_add")
+    app.button(key="cor_cohort_clear").click().run()
+    assert not app.exception and not app.session_state[page_coronal.K_COHORT]
+
+
+def test_start_over_goes_back_to_the_choice(monkeypatch, tmp_path):
+    app, _ = _run(monkeypatch, tmp_path, _walk())
+    app.button(key="cor_restart").click().run()
+    assert not app.exception
+    assert _has(app, "cor_begin_blank")
+
+
+def test_trial_explorer_points_to_this_view(monkeypatch, tmp_path):
+    app, _ = _run(monkeypatch, tmp_path, _walk(), begin=None)
+    app.session_state["analysis_scope"] = "Trial Explorer"
+    app.run()
+    assert "not valid here" in _texts(app)
+    app.button(key="to_coronal").click().run()
+    assert not app.exception
+    assert app.session_state["analysis_scope"] == "Front / back view"
+
+
+@pytest.mark.parametrize("compared, height", [(True, 1.7), (False, None)])
+def test_pdf_report(tmp_path, compared, height):
+    pytest.importorskip("matplotlib")
+    coronal = pytest.importorskip("myogait.coronal")
+    from myogait_app import annotation as an
+    from myogait_app.coronal_report import render_coronal_report
+
+    data = _walk()
+    auto = coronal.analyze_coronal(data, height_m=height)
+    events = an.clean_events(_by_hand(), FPS)
+    result = coronal.analyze_coronal(data, height_m=height, events=events)
+    note = an.make_annotation(events, video="walk.mp4", recording="1", fps=FPS, n_frames=240)
+    out = tmp_path / "r.pdf"
+    render_coronal_report(out, note, result, auto if compared else None)
+    assert out.read_bytes()[:5] == b"%PDF-"
+
+    from io import BytesIO
+
+    memory = BytesIO()                  # what the page's download button uses
+    render_coronal_report(memory, note, result, auto if compared else None)
+    assert memory.getvalue()[:5] == b"%PDF-" and len(memory.getvalue()) > 5000
 
 
 def test_side_view_is_not_analysed(monkeypatch, tmp_path):

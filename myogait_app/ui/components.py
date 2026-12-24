@@ -67,6 +67,8 @@ _FIGURE_CAPTIONS = {
     "metric": "Metric comparison",
     "raster": "Event raster",
     "accuracy": "Video vs Vicon mean curves",
+    "stepwidth": "Width of each step",
+    "coronal": "Trunk and pelvis over time",
 }
 
 
@@ -79,6 +81,11 @@ def _figure_caption(key: str | None) -> str:
             return _FIGURE_CAPTIONS[token]
     words = [t for t in tokens if t not in ("fig", "pool")]
     return " ".join(words).title() or "Figure"
+
+
+def restart_figures() -> None:
+    """Number figures from 1 again, for a fragment that reruns without its page."""
+    st.session_state[_K_FIGURE_COUNTER] = 0
 
 
 def chart(fig, key: str | None = None) -> None:

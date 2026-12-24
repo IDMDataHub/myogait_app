@@ -103,6 +103,7 @@ GROUPS: list[tuple[str, list[Entry]]] = [
             Entry("crossing", "events", "Detects events from where the left and right knee X-coordinates cross, based on contralateral limb progression.", citation="Desailly et al., Gait Posture 2009"),
             Entry("velocity", "events", "Foot vertical-velocity zero-crossings: downward-to-upward is a heel strike, upward-to-downward is a toe off.", citation="Hreljac & Marshall, J Biomech 2000"),
             Entry("gk_* methods", "events (gaitkit)", "Ten individual detectors plus gk_ensemble (multi-method voting) from the optional gaitkit package - what the Comparator puts in competition with the built-in methods."),
+            Entry("analyze_coronal", "coronal", "Front and back views (Analysis -> Front / back view): detects heel strikes and toe offs, or takes the ones set by hand, and gives step width, double support, trunk sway and pelvic obliquity (exploratory). Not for side views."),
             Entry("event_consensus", "events", "Runs several detectors and keeps only the events a majority agree on within a frame tolerance - trades detector-specific noise for a stricter agreement requirement."),
             Entry("femur_length_mm (detect_events option)", "events", "Reference length used to convert normalized positions to real-world millimetres before handing frames to the gk_* detectors, which expect metric input."),
         ],

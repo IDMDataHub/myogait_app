@@ -88,19 +88,21 @@ after them are separate screens.
 
 ### Check the steps of a front or back view
 
-1. Extract the video on **New assessment** (a Sapiens 2 model is preferred),
-   load it, and open **Analysis → Front / back view**. Enter the person's
+1. Extract the video on **New assessment** (a Sapiens 2 model is preferred) and
+   load it: **Analysis** opens on **Front / back view**. Enter the person's
    height to get centimetres.
-2. Hollow triangles are automatic proposals: heel strikes point down, toe offs
+2. Choose **Correct the automatic detection** (faster) or **Start from nothing**
+   (to judge that detection: it stays hidden until you ask for it).
+3. Hollow triangles are automatic proposals: heel strikes point down, toe offs
    up. Click the picture. `Tab` goes to the next one, `←` `→` move one frame,
    `1` to `4` put the event on the current picture, `Enter` confirms it,
-   `Delete` removes it, `Ctrl+Z` undoes. A triangle can also be dragged.
-3. Press **Save and compute**: each parameter is shown before and after your
-   corrections. Download the JSON file to keep your work and resume later.
+   `Delete` removes it, `Ctrl+Z` undoes, `Z` zooms on the feet, `B` brightens.
+4. Press **Save and compute** for step width, double support, trunk sway and
+   pelvic obliquity. Download the steps (JSON, to resume later), the parameters
+   or a one-page PDF, and add the recording to the front / back cohort.
 
-To judge the automatic detection, choose **Start from nothing** before you
-begin: its events stay hidden until you save. Correcting proposals is faster,
-but it draws you towards them.
+If toe offs cannot be seen, set the heel strikes alone: only double support is
+then missing.
 
 ## 4. Reproduce what you just did
 

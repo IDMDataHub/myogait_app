@@ -92,17 +92,43 @@ def test_unmoved_automatic_event_keeps_its_exact_time():
     assert out["right_hs"][0]["time"] == 1.2     # time that does not belong to it
 
 
+def _annotation(events, **changes) -> dict:
+    return an.make_annotation(events, **{
+        "video": "marché.mp4", "recording": "abc", "fps": FPS, "n_frames": N, "rater": "AB",
+        "mode": "blank", "blind": True, "study": {"patient_id": "P1", "run": ""}, **changes})
+
+
 def test_files_round_trip():
     events = _events(left_hs=[3, 30], left_to=[19], right_hs=[16], right_to=[5])
     events["left_hs"][0].update(source="auto", time=0.126, checked=False)
-    made = an.make_annotation(events, video="marché.mp4", fps=FPS, n_frames=N,
-                              rater="AB", mode="blank")
-    back = an.loads(an.dumps(made), fps=FPS, first=0, last=N - 1)
+    made = _annotation(events)
+    back = an.loads(an.dumps(made), fps=FPS, first=0, last=N - 1, recording="abc")
     assert back == made
+    assert made["study"] == {"patient_id": "P1"}
     rows = an.events_csv(made).decode("utf-8").splitlines()
-    assert rows[1] == "marché.mp4,AB,left,heel_strike,3,0.1260,auto,0"
+    assert rows[1] == "marché.mp4,P1,,AB,left,heel_strike,3,0.1260,auto,0"
     assert rows[2].endswith("right,toe_off,5,0.2000,manual,1")   # by hand: checked
     assert len(rows) == 6
+
+
+def test_annotations_of_another_walk_are_refused_unless_told():
+    raw = an.dumps(_annotation(_events(left_hs=[3])))
+    with pytest.raises(an.OtherRecording, match="marché.mp4"):
+        an.loads(raw, fps=FPS, first=0, last=N - 1, recording="other")
+    assert an.loads(raw, fps=FPS, first=0, last=N - 1)["events"]["left_hs"]
+
+
+def test_only_a_blank_annotation_can_be_blind():
+    raw = an.dumps({**_annotation(_events(left_hs=[3])), "mode": "corrected"})
+    assert an.loads(raw, fps=FPS, first=0, last=N - 1)["blind"] is False
+
+
+def test_fingerprint_follows_the_content_not_the_name(tmp_path):
+    a, b, c = (tmp_path / n for n in ("a.mp4", "b.mp4", "c.mp4"))
+    a.write_bytes(b"1" * 3_000_000)
+    b.write_bytes(b"1" * 3_000_000)
+    c.write_bytes(b"1" * 2_999_999 + b"2")
+    assert an.video_fingerprint(a) == an.video_fingerprint(b) != an.video_fingerprint(c)
 
 
 @pytest.mark.parametrize("raw, message", [
@@ -133,6 +159,30 @@ def test_comparison_counts_and_times():
 def test_order_warnings():
     good = _events(left_hs=[0, 30], left_to=[18, 48], right_hs=[15], right_to=[33])
     assert an.order_warnings(good) == []
-    assert "without a toe off" in an.order_warnings(_events(left_hs=[0, 30]))[0]
-    assert "ms apart" in an.order_warnings(_events(right_hs=[10], right_to=[11]))[0]
-    assert an.order_warnings(_events(left_hs=[0, 100])) == []      # a turn
+    missed = _events(left_hs=[0, 30], left_to=[48], right_hs=[15], right_to=[33])
+    assert "no toe off between 0.00 and 1.20 s" in an.order_warnings(missed)[0]
+    close = _events(left_hs=[0], left_to=[18], right_hs=[10], right_to=[11])
+    assert "ms apart" in an.order_warnings(close)[0]
+    turn = _events(left_hs=[0, 100], left_to=[118], right_hs=[15], right_to=[33])
+    assert an.order_warnings(turn) == []
+
+
+def test_heel_strikes_only_is_one_remark_not_one_per_stride():
+    strikes = _events(left_hs=[0, 30, 60, 90], right_hs=[15, 45, 75])
+    found = an.order_warnings(strikes)
+    assert len(found) == 1 and found[0].startswith("No toe off set for the left and the right")
+
+
+def test_events_outside_the_analysed_walking_are_counted():
+    events = _events(left_hs=[0, 25, 50], right_to=[75])
+    assert an.outside(events, [{"start_s": 0.9, "end_s": 2.0}]) == 2
+
+
+def test_cohort_counts_people_not_recordings():
+    rows = [{"patient_id": p, "condition": c, "Step width: Mean (cm)": v} for p, c, v in (
+        ("A", "base", 10.0), ("A", "base", 14.0), ("B", "base", 8.0), ("", "belt", None),
+        ("", "belt", 9.0), ("", "belt", 11.0))]
+    base, belt = an.cohort_summary(rows)
+    assert (base["condition"], base["mean"], base["patients"]) == ("base", 10.0, 2)
+    assert (belt["mean"], belt["patients"]) == (10.0, 2)
+    assert base["sd"] == pytest.approx(2.83)

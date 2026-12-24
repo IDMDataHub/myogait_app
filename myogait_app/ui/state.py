@@ -33,6 +33,8 @@ K_RUNNER = "mg_runner"
 K_COMPARE = "mg_compare_results"
 K_TICKETS = "mg_known_tickets"
 K_LONGITUDINAL = "mg_longitudinal_sessions"
+#: Pictures of the front / back view: tens of megabytes, one recording at a time.
+K_STRIP = "cor_strip"
 
 
 @dataclass
@@ -161,6 +163,7 @@ def set_source(source: Source) -> None:
     if current is None or current.key != source.key:
         _auto_configure(source)
         st.session_state[K_RUNNER] = None
+        st.session_state.pop(K_STRIP, None)
         # Comparator results describe the previous extraction and would be
         # misleading next to a new one.
         st.session_state[K_COMPARE] = {}
@@ -194,6 +197,7 @@ def clear_source() -> None:
     st.session_state[K_SOURCE] = None
     st.session_state[K_RUNNER] = None
     st.session_state[K_COMPARE] = {}
+    st.session_state.pop(K_STRIP, None)
 
 
 def has_source() -> bool:
