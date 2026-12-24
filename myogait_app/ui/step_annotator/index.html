@@ -50,12 +50,12 @@ button[aria-pressed=true] { background:var(--ink); color:var(--paper); }
   <button data-do="play" id="play" title="Space, half speed">Play</button>
   <button data-do="next" title="Right arrow">1 ▶</button>
   <button data-do="next10" title="Shift + right arrow">+10</button>
-  <button data-do="tab" title="Tab">Next event</button>
+  <button data-do="tab" title="Next event (Tab)">Next</button>
   <button data-do="confirm" id="confirm" title="Enter">Confirm</button>
   <button data-do="delete" id="delete" title="Delete">Delete</button>
   <button data-do="undo" id="undo" title="Ctrl + Z">Undo</button>
-  <button data-do="zoom" id="zoom" title="Z" aria-pressed="false">Zoom feet</button>
-  <button data-do="light" id="light" title="B" aria-pressed="false">Brighter</button>
+  <button data-do="zoom" id="zoom" title="Zoom on the feet (Z)" aria-pressed="false">Zoom</button>
+  <button data-do="light" id="light" title="Brighter picture (B)" aria-pressed="false">Light</button>
 </div>
 <div class="row">
   <button class="left" data-set="left_hs"><kbd>1</kbd> Left heel strike</button>
@@ -353,7 +353,7 @@ function layout() {
   try { room = window.parent.innerHeight; } catch (e) { /* embedded elsewhere */ }
   const views = $("views"), rest = document.body.getBoundingClientRect().height - views.clientHeight;
   const ratio = (A.body_size[0] + A.feet_size[0]) / A.feet_size[1];
-  const h = Math.round(Math.min(Math.max(room - rest - 70, 230), 620, $("stage").clientWidth / ratio));
+  const h = Math.round(Math.min(Math.max(room - rest - 70, 200), 620, $("stage").clientWidth / ratio));
   if (Math.abs(h - views.clientHeight) > 1) views.style.height = h + "px";
   timeline(); height();
 }

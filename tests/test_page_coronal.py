@@ -176,7 +176,7 @@ def test_heel_strikes_only_still_gives_step_width(monkeypatch, tmp_path):
     assert len([w for w in app.warning if "toe off" in str(w.value)]) == 1
     values = {m.label: m.value for m in app.metric}
     assert values["Double support"] == "–"
-    assert values["Step width, % of height"] != "–"
+    assert values["Step width"] != "–"
 
 
 def test_resuming_restores_annotator_and_mode(monkeypatch, tmp_path):

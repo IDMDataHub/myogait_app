@@ -343,22 +343,27 @@ def _results(source, annotation, work, auto, auto_events, height) -> None:
 def _cards(result: dict, auto: dict | None) -> None:
     rows, before = an.parameter_rows(result), an.parameter_rows(auto)
     find = {(r["group"], r["parameter"]): i for i, r in enumerate(rows)}
-    columns = st.columns(4)
+    columns, changed = st.columns(4), False
     for column, (label, group, name) in zip(columns, (
             ("Step width", "Step width", "Mean"),
             ("Double support", "Double support", "Share of the stride"),
-            ("Trunk lean, range", "Trunk sway", "Lateral lean, range"),
-            ("Pelvis (exploratory)", "Pelvic obliquity (exploratory)", "Range"))):
+            ("Trunk lean", "Trunk sway", "Lateral lean, range"),
+            ("Pelvis (expl.)", "Pelvic obliquity (exploratory)", "Range"))):
         i = find[group, name]
         value, unit = rows[i]["value"], rows[i]["unit"]
-        if unit.startswith("% of"):         # too long for the figure itself
-            label, unit = f"{label}, {unit}", "%"
+        unit = "%" if unit.startswith("% of") else unit     # spelt out below
         space = "" if unit == "°" else " "
         delta = None
         if auto and value is not None and before[i]["value"] is not None:
-            delta = f"{value - before[i]['value']:+.1f} vs automatic"
+            change = value - before[i]["value"]
+            delta = f"{change:+.1f}" if abs(change) >= 0.05 else None
+            changed = changed or delta is not None
         column.metric(label, "–" if value is None else f"{value:.1f}{space}{unit}",
                       delta, delta_color="off")
+    st.caption("Mean step width" + ("" if result["calibrated"] else " in % of height")
+               + ", double support in % of the stride, range of trunk lean and of pelvic "
+               "obliquity (exploratory)."
+               + (" Small figures: change from the automatic detection." if changed else ""))
 
 
 def _table(result: dict, auto: dict | None) -> None:
