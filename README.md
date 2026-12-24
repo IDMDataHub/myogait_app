@@ -326,8 +326,8 @@ reason described next.
 
 **Nothing is kept.** A browser session gets a scratch directory; the only thing
 that outlives it is a job ticket, and both are purged on a fixed clock
-(`MYOGAIT_APP_RETENTION_HOURS`, default 24). Purging runs at startup and on
-**New assessment**, and the retention rule is stated in the interface rather
+(`MYOGAIT_APP_RETENTION_HOURS`, default 24). Purging runs at startup, then
+hourly while the app is used, and from a button on **New assessment**, and the retention rule is stated in the interface rather
 than applied silently.
 
 ## <img src="docs/readme/triangle.svg" width="18" height="18" alt=""> Reproducibility for a study

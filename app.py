@@ -38,10 +38,11 @@ st.set_page_config(
 )
 
 
-@st.cache_resource
+@st.cache_resource(ttl=3600)
 def _startup() -> dict:
-    """Once per server process: configure logging, create the workspace,
-    and purge stale data.
+    """Once an hour at most: configure logging, create the workspace, and
+    purge stale data -- a server that runs for weeks must keep the retention
+    promise too, not only one that is restarted.
 
     Cached as a resource rather than called on every rerun -- purging is
     filesystem work and this app reruns on every widget change.
