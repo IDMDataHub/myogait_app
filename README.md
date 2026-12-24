@@ -290,7 +290,7 @@ is the reference.
 | Screen | Does |
 |---|---|
 | **New assessment** | Bring a recording in — a video to extract (runs as a background job, returns a recoverable ticket), a Vicon C3D, or an already-exported pivot JSON — and attach it to a patient. Recent jobs live here. |
-| **Analysis** | The clinical read, as four scopes: **Trial Explorer** (every downstream parameter as a control, kinematics / cycles / spatio-temporal / signal quality updating live), **Video vs markers** (one video+C3D pair, every parameter, the two methods drawn together), **Accuracy vs C3D** (markerless-vs-Vicon agreement, paired automatically by patient), **Export** (the clinical subset: data files, figures, native PDF). |
+| **Analysis** | The clinical read, as five scopes: **Trial Explorer** (every downstream parameter as a control, kinematics / cycles / spatio-temporal / signal quality updating live), **Front / back view** (steps checked by hand on the video, step width, double support, trunk sway, pelvic obliquity), **Video vs markers** (one video+C3D pair, every parameter, the two methods drawn together), **Accuracy vs C3D** (markerless-vs-Vicon agreement, paired automatically by patient), **Export** (the clinical subset: data files, figures, native PDF). |
 | **Advanced** | The deep dive: **Patient over time**, **Groups** (One group descriptives / Two groups compared with an adaptive difference test), **Comparator** (sweep one parameter, or compare separate extractions), **Accelerometry** (virtual-sensor biomarkers), **Export** (the full surface — video, video report, MoCap PDF), and, when enabled, **Method validation** (Vicon alignment, the AIM degradation grid). |
 | **Index** | Function glossary grounded in myogait's own docstrings, plus task guides. |
 

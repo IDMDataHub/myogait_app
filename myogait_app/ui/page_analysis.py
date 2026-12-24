@@ -16,15 +16,23 @@ from dataclasses import dataclass, field
 import streamlit as st
 
 from ..pooling import RunResult, analyse_data
-from . import page_export, page_markerbased, page_pipeline, page_pool, state
+from . import (
+    page_coronal,
+    page_export,
+    page_markerbased,
+    page_pipeline,
+    page_pool,
+    state,
+)
 from .components import page_header
 
 #: Scope labels, in display order.
 _RUN = "Trial Explorer"
 _MARKERBASED = "Video vs markers"
 _ACCURACY = "Accuracy vs C3D"
+_CORONAL = "Front / back view"
 _EXPORT = "Export"
-_SCOPES = (_RUN, _MARKERBASED, _ACCURACY, _EXPORT)
+_SCOPES = (_RUN, _CORONAL, _MARKERBASED, _ACCURACY, _EXPORT)
 
 
 @dataclass
@@ -129,8 +137,8 @@ def _strip(inv: _Inventory) -> None:
 def render() -> None:
     page_header(
         "Analysis",
-        "Pick the question: one trial, the cohort at a glance, accuracy "
-        "against a C3D reference, or export -- one patient over time and "
+        "Pick the question: one trial, a front or back view with its steps "
+        "checked by hand, accuracy against a C3D reference, or export -- one patient over time and "
         "group statistics are on Advanced now. Greyed hints say what data "
         "each scope still needs.",
     )
@@ -165,6 +173,8 @@ def render() -> None:
     st.session_state["_embedded_header"] = True
     if scope == _RUN:
         page_pipeline.render()
+    elif scope == _CORONAL:
+        page_coronal.render()
     elif scope == _MARKERBASED:
         page_markerbased.render()
     elif scope == _ACCURACY:

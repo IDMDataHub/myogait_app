@@ -26,7 +26,7 @@ Used in a research/clinical-research setting, not at the bedside for real-time d
 
 ## Capabilities and Constraints
 
-- Streamlit application; all interaction is server-rendered reruns, not a custom JS frontend — visual work operates within Streamlit's component model plus injected CSS/theme config, not arbitrary HTML/JS.
+- Streamlit application; all interaction is server-rendered reruns, not a custom JS frontend — visual work operates within Streamlit's component model plus injected CSS/theme config, not arbitrary HTML/JS. **One exception:** the frame-by-frame step annotator (`myogait_app/ui/step_annotator/`), because stepping through a video one picture at a time cannot wait for a server rerun. It is one static HTML file, with no build step and nothing loaded from the network; it only edits events, and every computation stays in Python.
 - Version-gated against the installed myogait/gaitkit: capabilities probed at runtime (`myogait_app/runtime.py`) and controls are disabled-with-a-reason, never hidden, when the installed version lacks a feature.
 - Ephemeral by design: uploads, extractions and job tickets are purged on a fixed retention window (24h default); the app is explicit about this in the interface rather than implying persistence.
 - No gait-analysis test suite exists (a deliberate, standing project decision, not a gap to fill as part of this design work).

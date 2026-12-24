@@ -4,6 +4,16 @@ All notable changes to this project, grouped by date. Newest first. Every
 entry below is attributed to its actual author; where that is not stated, it
 is Romain Feigean.
 
+## Unreleased (Frédéric Fer)
+
+### Added
+- **Analysis → Front / back view**: for walks filmed from the front or the
+  back, step through the video, correct the automatic heel strikes and toe offs
+  or set them from nothing, and read step width, double support, trunk sway and
+  pelvic obliquity (exploratory) before and after. Keyboard driven; annotations
+  download as JSON (to resume) and CSV. Needs a myogait with
+  `analyze_coronal`; the view says so on an older one.
+
 ## 0.11.2 — 2026-11-12 (Frédéric Fer)
 
 Requires myogait >= 0.11.0. The Kinetics tab now uses the DAMP antero-posterior

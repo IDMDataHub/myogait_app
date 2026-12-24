@@ -77,6 +77,7 @@ after them are separate screens.
 | **Cycles** tab | Time-normalised gait-cycle curves (0–100%), mean ± SD per side, range-of-motion bars, stance/swing split, a per-cycle table. |
 | **Spatio-temporal** tab | Cadence, stride time, step length and walking speed, symmetry, variability, and heuristic pathology screening (Trendelenburg, spastic gait, steppage, crouch — screening signals, never a diagnosis). Step length/speed read in real metres once a height or a measured femur length is entered in the sidebar's **Subject** panel; without one, they stay in normalised units. |
 | **Advanced analysis** tab | Single support time, toe clearance, stride variability, arm swing, cadence drift, centre-of-mass path, postural sway, angular velocity/acceleration, time-frequency analysis, PCA on cycle-to-cycle variation — twelve myogait functions with no other home in the app, each computed on demand. |
+| **Analysis → Front / back view** | For a walk filmed from the front or the back: check or set every heel strike and toe off on the video, then read step width, double support, trunk sway and pelvic obliquity (exploratory). See below. |
 | **Analysis → Video vs markers** | One video+C3D pair, every parameter, the markerless and marker-based results drawn together — where and how the two methods differ, as curves. |
 | **Analysis → Accuracy vs C3D** | Markerless-vs-Vicon agreement (bias, RMSE, r, CMC, ICC), paired automatically by patient, once a video and its C3D share a patient and condition. |
 | **Advanced → Comparator** | Sweep one parameter across several values on the same recording, or load a second extraction and compare the two directly — divergence curves, an RMS matrix, an event-timing raster. |
@@ -84,6 +85,22 @@ after them are separate screens.
 | **Advanced → Groups** | One group's descriptive statistics, or two independently imported groups compared parameter by parameter with an adaptive difference test. |
 | **Advanced → Export** / **Analysis → Export** | CSV, Excel, OpenSim `.mot`/`.trc`, C3D, a PDF report, an anonymised stick-figure video, and publication figures rendered by myogait's own plotting functions. Analysis carries the clinical subset; Advanced adds the rendered video and the narrated video / MoCap reports. |
 | **Index** | A glossary of every myogait function this app calls, grounded in the package's own docstrings — the fastest way to look up what a control actually does — plus short step-by-step guides for multi-step workflows (e.g. pairing a video extraction with its Vicon C3D for an accuracy comparison). |
+
+### Check the steps of a front or back view
+
+1. Extract the video on **New assessment** (a Sapiens 2 model is preferred),
+   load it, and open **Analysis → Front / back view**. Enter the person's
+   height to get centimetres.
+2. Hollow triangles are automatic proposals: heel strikes point down, toe offs
+   up. Click the picture. `Tab` goes to the next one, `←` `→` move one frame,
+   `1` to `4` put the event on the current picture, `Enter` confirms it,
+   `Delete` removes it, `Ctrl+Z` undoes. A triangle can also be dragged.
+3. Press **Save and compute**: each parameter is shown before and after your
+   corrections. Download the JSON file to keep your work and resume later.
+
+To judge the automatic detection, choose **Start from nothing** before you
+begin: its events stay hidden until you save. Correcting proposals is faster,
+but it draws you towards them.
 
 ## 4. Reproduce what you just did
 

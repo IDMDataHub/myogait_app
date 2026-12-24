@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step annotator</title>
+<style>
+:root { --ink:#111213; --muted:#5b6461; --paper:#edeae3; --panel:#e3dfd6; --line:#b9b6ac;
+        --accent:#f0b90b; --mark:#7f4c00; --left:#1b4fb0; --right:#111213; --red:#c21b16; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--paper); color:var(--ink);
+       font:14px/1.4 "Helvetica Neue",Helvetica,Arial,sans-serif; }
+#stage { outline:none; border:2px solid var(--line); }
+#stage:focus { border-color:var(--ink); }
+#views { display:flex; background:#000; justify-content:center; }
+#views canvas { display:block; height:auto; min-width:0; }
+#bar { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center;
+       padding:6px 10px; background:var(--panel); border-top:1px solid var(--line); }
+#time { font-variant-numeric:tabular-nums; font-weight:700; min-width:13em; }
+#here { font-weight:700; }
+#line { display:block; width:100%; height:132px; touch-action:none; cursor:pointer; }
+#overview { width:100%; margin:0; display:block; accent-color:var(--ink); }
+.row { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center; }
+button { font:inherit; color:var(--ink); background:var(--paper); border:1px solid var(--ink);
+         padding:5px 10px; cursor:pointer; }
+button:hover { background:var(--panel); }
+button:focus-visible { outline:3px solid var(--mark); outline-offset:1px; }
+button:disabled { opacity:.4; cursor:default; }
+button.left { border-left:6px solid var(--left); }
+button.right { border-right:6px solid var(--right); }
+#save { background:var(--accent); font-weight:700; margin-left:auto; padding:5px 18px; }
+kbd { font:12px ui-monospace,monospace; border:1px solid var(--muted); padding:0 4px; }
+#status { color:var(--muted); }
+#status.dirty { color:var(--red); font-weight:700; }
+#help { color:var(--muted); margin:8px 0 0; font-size:13px; }
+</style>
+</head>
+<body>
+<div id="stage" tabindex="0" role="application"
+     aria-label="Step annotator. Arrow keys move one frame, keys 1 to 4 set an event.">
+  <div id="views"><canvas id="body"></canvas><canvas id="feet"></canvas></div>
+  <div id="bar"><span id="time"></span><span id="here" aria-live="polite"></span></div>
+  <canvas id="line"></canvas>
+  <input id="overview" type="range" min="0" step="1" aria-label="Position in the recording" tabindex="-1">
+</div>
+<div class="row">
+  <button data-do="back10" title="Shift + left arrow">−10</button>
+  <button data-do="back" title="Left arrow">◀ 1</button>
+  <button data-do="play" id="play" title="Space, half speed">Play</button>
+  <button data-do="next" title="Right arrow">1 ▶</button>
+  <button data-do="next10" title="Shift + right arrow">+10</button>
+  <button data-do="tab" title="Tab">Next event</button>
+  <button data-do="confirm" id="confirm" title="Enter">Confirm</button>
+  <button data-do="delete" id="delete" title="Delete">Delete</button>
+  <button data-do="undo" id="undo" title="Ctrl + Z">Undo</button>
+</div>
+<div class="row">
+  <button class="left" data-set="left_hs"><kbd>1</kbd> Left heel strike</button>
+  <button class="left" data-set="left_to"><kbd>2</kbd> Left toe off</button>
+  <button class="right" data-set="right_hs"><kbd>3</kbd> Right heel strike</button>
+  <button class="right" data-set="right_to"><kbd>4</kbd> Right toe off</button>
+  <span id="status" role="status"></span>
+  <button data-do="save" id="save">Save and compute</button>
+</div>
+<p id="help">Click the picture, then use the keyboard:
+<kbd>←</kbd> <kbd>→</kbd> one frame, with <kbd>Shift</kbd> ten;
+<kbd>Space</kbd> play at half speed; <kbd>Tab</kbd> next event, <kbd>Shift</kbd>+<kbd>Tab</kbd> previous;
+<kbd>1</kbd>–<kbd>4</kbd> set or move an event here; <kbd>Enter</kbd> confirm and go to the next;
+<kbd>Delete</kbd> remove; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo; <kbd>Esc</kbd> leave the keyboard mode.</p>
+<script>
+"use strict";
+const KEYS = ["left_hs", "left_to", "right_hs", "right_to"];
+const NAMES = {left_hs:"Left heel strike", left_to:"Left toe off",
+               right_hs:"Right heel strike", right_to:"Right toe off"};
+const ROW_H = 30, LABEL_W = 118, SAME_S = 0.25;
+const $ = id => document.getElementById(id);
+const send = (type, data) =>
+  window.parent.postMessage({isStreamlitMessage:true, type, ...data}, "*");
+const height = () => send("streamlit:setFrameHeight",
+  {height: Math.ceil(document.body.getBoundingClientRect().height) + 4});
+
+let A = null, token = null, events = [], undo = [], cur = 0, selected = null;
+let dirty = false, playing = null, drag = null, painted = 0, saveId = 0;
+const cache = new Map();
+
+// ---------------------------------------------------------------- pictures
+function picture(i) {
+  if (cache.has(i)) { const v = cache.get(i); cache.delete(i); cache.set(i, v); return v; }
+  const part = j => createImageBitmap(new Blob(
+    [A.blob.subarray(A.offsets[2*i+j], A.offsets[2*i+j+1])], {type:"image/jpeg"}));
+  const value = Promise.all([part(0), part(1)]);
+  cache.set(i, value);
+  if (cache.size > 90) {
+    const old = cache.keys().next().value, bitmaps = cache.get(old);
+    cache.delete(old);
+    bitmaps.then(b => b.forEach(x => x.close())).catch(() => {});
+  }
+  return value;
+}
+async function paint() {
+  const ticket = ++painted, i = cur;
+  let images;
+  try { images = await picture(i); } catch (e) { return; }
+  if (ticket !== painted) return;            // the user has already moved on
+  $("body").getContext("2d").drawImage(images[0], 0, 0);
+  const c = $("feet"), g = c.getContext("2d");
+  g.drawImage(images[1], 0, 0);
+  const f = A.feet[i];
+  if (f) for (const [x, y, t, color] of [[f[0], f[1], "L", css("--left")], [f[2], f[3], "R", css("--right")]]) {
+    const px = Math.min(Math.max(x * c.width, 16), c.width - 16);
+    // under the foot, so that the tag never hides it
+    const py = Math.min(y * c.height + c.height * 0.2, c.height - 16);
+    g.fillStyle = color; g.fillRect(px - 13, py - 13, 26, 26);
+    g.strokeStyle = "#fff"; g.lineWidth = 2; g.strokeRect(px - 13, py - 13, 26, 26);
+    g.fillStyle = "#fff"; g.font = "bold 18px Arial"; g.textAlign = "center";
+    g.textBaseline = "middle"; g.fillText(t, px, py + 1);
+  }
+  for (const d of [1, 2, 3, -1, -2]) if (i + d >= 0 && i + d < A.count) picture(i + d);
+}
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+// ---------------------------------------------------------------- timeline
+function range() {                            // frames shown on the timeline
+  const span = Math.min(A.count - 1, Math.round(8 * A.fps));
+  const from = Math.max(0, Math.min(cur - span / 2, A.count - 1 - span));
+  return [from, from + span];
+}
+function xOf(frame, r, w) { return LABEL_W + 10 + (frame - r[0]) / Math.max(1, r[1] - r[0]) * (w - LABEL_W - 20); }
+function frameOf(x, r, w) {
+  const f = r[0] + (x - LABEL_W - 10) / (w - LABEL_W - 20) * (r[1] - r[0]);
+  return Math.max(0, Math.min(A.count - 1, Math.round(f)));
+}
+function timeline() {
+  const c = $("line"), ratio = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (!w) return;
+  c.width = w * ratio; c.height = h * ratio;
+  const g = c.getContext("2d"), r = drag ? drag.range : range();
+  g.scale(ratio, ratio);
+  g.fillStyle = css("--panel"); g.fillRect(0, 0, w, h);
+  g.fillStyle = css("--paper");               // the stretches that are analysed
+  for (const [a, b] of A.passes) {
+    const x0 = Math.max(xOf(a, r, w), LABEL_W), x1 = Math.min(xOf(b, r, w), w);
+    if (x1 > x0) g.fillRect(x0, 0, x1 - x0, 4 * ROW_H);
+  }
+  g.font = "12px Arial"; g.textBaseline = "middle"; g.textAlign = "center";
+  const step = A.count > 2 * A.fps ? 1 : 0.5;
+  for (let s = Math.ceil((r[0] + A.first) / A.fps / step) * step; s * A.fps - A.first <= r[1]; s += step) {
+    const x = xOf(s * A.fps - A.first, r, w);
+    g.strokeStyle = css("--line"); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 4 * ROW_H); g.stroke();
+    if (x > LABEL_W + 12 && x < w - 12) { g.fillStyle = css("--muted"); g.fillText(s + " s", x, 4 * ROW_H + 7); }
+  }
+  g.textAlign = "left";
+  KEYS.forEach((k, n) => {
+    g.fillStyle = css(k.startsWith("left") ? "--left" : "--right");
+    g.fillText(NAMES[k], 8, (n + .5) * ROW_H);
+  });
+  const x = xOf(cur, r, w);
+  g.strokeStyle = css("--red"); g.lineWidth = 2;
+  g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 4 * ROW_H); g.stroke();
+  for (const e of events) {
+    if (e.frame < r[0] || e.frame > r[1]) continue;
+    const ex = xOf(e.frame, r, w), ey = (KEYS.indexOf(e.key) + .5) * ROW_H;
+    const down = e.key.endsWith("hs") ? 1 : -1;   // strike points down, toe off up
+    g.beginPath(); g.moveTo(ex - 7, ey - 7 * down); g.lineTo(ex + 7, ey - 7 * down);
+    g.lineTo(ex, ey + 8 * down); g.closePath();
+    g.strokeStyle = g.fillStyle = css(e.key.startsWith("left") ? "--left" : "--right");
+    g.lineWidth = 2; if (e.checked) g.fill(); g.stroke();
+    if (e === selected) { g.strokeStyle = css("--mark"); g.lineWidth = 3; g.strokeRect(ex - 11, ey - 12, 22, 24); }
+  }
+}
+function hit(x, y, r, w) {
+  const row = Math.floor(y / ROW_H);
+  let best = null, gap = 11;
+  for (const e of events) if (KEYS[row] === e.key) {
+    const d = Math.abs(xOf(e.frame, r, w) - x);
+    if (d < gap) { best = e; gap = d; }
+  }
+  return best;
+}
+
+// ------------------------------------------------------------------ state
+function refresh() {
+  const f = cur + A.first;
+  $("time").textContent = `${(f / A.fps).toFixed(3)} s   ·   frame ${f}`;
+  const here = events.filter(e => e.frame === cur);
+  if (!here.includes(selected)) selected = here[0] || null;
+  $("here").textContent = here.map(e => NAMES[e.key] + (e.checked ? "" : " (automatic, to check)")).join(" + ");
+  $("overview").value = cur;
+  $("confirm").disabled = !selected || selected.checked;
+  $("delete").disabled = !selected;
+  $("undo").disabled = !undo.length;
+  const todo = events.filter(e => !e.checked).length;
+  $("status").textContent = `${events.length} events` + (todo ? `, ${todo} to check` : "") +
+                            (dirty ? " · not saved" : "");
+  $("status").classList.toggle("dirty", dirty);
+  timeline(); paint();
+}
+function go(i) { cur = Math.max(0, Math.min(A.count - 1, Math.round(i))); refresh(); }
+function remember() {
+  undo.push({cur, events: events.map(e => ({...e}))});
+  if (undo.length > 200) undo.shift();
+  dirty = true;
+}
+const sort = () => events.sort((a, b) => a.frame - b.frame || KEYS.indexOf(a.key) - KEYS.indexOf(b.key));
+function setEvent(key) {
+  const near = events.filter(e => e.key === key && Math.abs(e.frame - cur) <= SAME_S * A.fps)
+    .sort((a, b) => Math.abs(a.frame - cur) - Math.abs(b.frame - cur))[0];
+  if (near && near.frame === cur && near.checked) { selected = near; return refresh(); }
+  remember();
+  let e = near && events.find(x => x.key === near.key && x.frame === near.frame);
+  if (e) { if (e.frame !== cur) e.source = "manual"; e.frame = cur; e.checked = true; }
+  else { e = {key, frame: cur, source: "manual", checked: true}; events.push(e); }
+  sort(); selected = e; refresh();
+}
+function jump(direction) {
+  if (!events.length) return;
+  let n = selected ? events.indexOf(selected) + direction
+    : direction > 0 ? events.findIndex(e => e.frame > cur)
+    : events.findLastIndex(e => e.frame < cur);
+  if (n < 0 || n >= events.length) return;
+  selected = events[n]; cur = selected.frame; refresh();
+}
+function stop() { if (playing) { cancelAnimationFrame(playing); playing = null; $("play").textContent = "Play"; } }
+function play() {
+  if (playing) return stop();
+  if (cur >= A.count - 1) cur = 0;
+  // half speed: at full speed a foot contact lasts one or two pictures
+  const start = performance.now(), from = cur;
+  $("play").textContent = "Pause";
+  const tick = now => {
+    const i = from + Math.floor((now - start) / 1000 * A.fps / 2);
+    if (i >= A.count - 1) { stop(); return go(A.count - 1); }
+    playing = requestAnimationFrame(tick);
+    if (i !== cur) go(i);
+  };
+  playing = requestAnimationFrame(tick);
+}
+const actions = {
+  back: () => go(cur - 1), next: () => go(cur + 1), back10: () => go(cur - 10), next10: () => go(cur + 10),
+  play, tab: () => jump(1), previous: () => jump(-1),
+  confirm: () => { if (selected && !selected.checked) { remember(); selected.checked = true; } jump(1); refresh(); },
+  delete: () => { if (!selected) return; remember(); events.splice(events.indexOf(selected), 1); selected = null; refresh(); },
+  undo: () => { const u = undo.pop(); if (!u) return; events = u.events; selected = null; dirty = true; go(u.cur); },
+  save: () => {
+    const out = {};
+    for (const k of KEYS) out[k] = events.filter(e => e.key === k)
+      .map(e => ({frame: e.frame + A.first, time: e.time, source: e.source, checked: e.checked}));
+    dirty = false; refresh();
+    send("streamlit:setComponentValue", {dataType: "json",
+      value: {token, save_id: `${Date.now()}-${++saveId}`, events: out}});
+  },
+};
+function run(name) { if (name !== "play") stop(); actions[name](); }
+
+// ------------------------------------------------------------------ inputs
+$("stage").addEventListener("keydown", ev => {
+  if (!A) return;
+  const ctrl = ev.ctrlKey || ev.metaKey;
+  let name = null;
+  if (ctrl) name = ev.key.toLowerCase() === "z" ? "undo" : null;
+  else if (ev.key === "ArrowLeft") name = ev.shiftKey ? "back10" : "back";
+  else if (ev.key === "ArrowRight") name = ev.shiftKey ? "next10" : "next";
+  else if (ev.key === " ") name = "play";
+  else if (ev.key === "Tab") name = ev.shiftKey ? "previous" : "tab";
+  else if (ev.key === "Enter") name = "confirm";
+  else if (ev.key === "Delete" || ev.key === "Backspace") name = "delete";
+  else if (ev.key === "Escape") { stop(); $("play").focus(); return; }
+  else {
+    // the physical key too: on a French keyboard, 1 to 4 need Shift
+    const n = "1234".includes(ev.key) ? +ev.key : (/^(?:Digit|Numpad)([1-4])$/.exec(ev.code) || [])[1];
+    if (n && !ev.repeat) { ev.preventDefault(); stop(); setEvent(KEYS[n - 1]); }
+    return;
+  }
+  if (name) { ev.preventDefault(); run(name); }
+});
+document.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+  if (!A) return;
+  if (b.dataset.set) { stop(); setEvent(b.dataset.set); } else run(b.dataset.do);
+}));
+$("views").addEventListener("click", () => $("stage").focus());
+$("overview").addEventListener("input", ev => { stop(); go(+ev.target.value); });
+const line = $("line");
+line.addEventListener("pointerdown", ev => {
+  if (!A) return;
+  stop(); $("stage").focus(); line.setPointerCapture(ev.pointerId);
+  const w = line.clientWidth, r = range(), e = hit(ev.offsetX, ev.offsetY, r, w);
+  drag = {range: r, event: e, moved: false, x: ev.offsetX};
+  if (e) { selected = e; cur = e.frame; } else cur = frameOf(ev.offsetX, r, w);
+  refresh();
+});
+line.addEventListener("pointermove", ev => {
+  if (!drag) return;
+  if (!drag.moved && Math.abs(ev.offsetX - drag.x) < 3) return;
+  const f = frameOf(ev.offsetX, drag.range, line.clientWidth);
+  if (drag.event) {
+    if (events.some(e => e !== drag.event && e.key === drag.event.key && e.frame === f)) return;
+    if (!drag.moved) remember();
+    drag.event.frame = f; drag.event.checked = true; drag.event.source = "manual";
+    selected = drag.event; sort();
+  }
+  drag.moved = true; cur = f; refresh();
+});
+for (const type of ["pointerup", "pointercancel"])
+  line.addEventListener(type, () => { if (drag) { drag = null; refresh(); } });
+window.addEventListener("resize", () => { if (A) { timeline(); height(); } });
+
+// --------------------------------------------------------------- Streamlit
+window.addEventListener("message", ev => {
+  if (ev.source !== window.parent || ev.data.type !== "streamlit:render") return;
+  const args = ev.data.args;
+  A = args;
+  for (const [name, value] of Object.entries(args.colors)) document.documentElement.style.setProperty("--" + name, value);
+  if (args.token !== token) {
+    token = args.token; undo = []; dirty = false; selected = null; stop(); cache.clear();
+    events = KEYS.flatMap(key => (args.events[key] || []).map(e =>
+      ({key, frame: e.frame - args.first, time: e.time, source: e.source, checked: e.checked})));
+    sort();
+    cur = events.length ? events[0].frame : (args.passes.length ? args.passes[0][0] : 0);
+    for (const [id, size] of [["body", args.body_size], ["feet", args.feet_size]]) {
+      $(id).width = size[0]; $(id).height = size[1];
+      // both canvases keep one height whatever the page width
+      $(id).style.flex = `0 1 ${size[0]}px`;
+      $(id).style.maxWidth = 100 * size[0] / (args.body_size[0] + args.feet_size[0]) + "%";
+    }
+    $("overview").max = args.count - 1;
+    selected = events[0] || null;
+  }
+  refresh(); height(); setTimeout(height, 60);
+});
+send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</body>
+</html>
