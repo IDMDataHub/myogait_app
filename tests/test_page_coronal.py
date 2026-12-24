@@ -51,9 +51,10 @@ def _video(tmp_path):
     return path
 
 
-def _run(monkeypatch, tmp_path, data, *, video=True, answer=None, begin="corrected"):
+def _run(monkeypatch, tmp_path, data, *, video=True, answer=None, begin="corrected",
+         needs="myogait.coronal"):
     pytest.importorskip("streamlit")
-    pytest.importorskip("myogait.coronal")
+    pytest.importorskip(needs)
     from streamlit.testing.v1 import AppTest
 
     from myogait_app.ui import page_coronal, state, step_annotator
@@ -129,8 +130,7 @@ def test_saving_unchanged_events_changes_no_result(monkeypatch, tmp_path):
 
 
 def test_result_is_what_analyze_coronal_gives(monkeypatch, tmp_path):
-    from myogait.coronal import analyze_coronal
-
+    analyze_coronal = pytest.importorskip("myogait.coronal").analyze_coronal
     from myogait_app import annotation as an
 
     data = _walk()
@@ -276,6 +276,6 @@ def test_old_myogait_says_why(monkeypatch, tmp_path):
     runtime = page_coronal.get_runtime()
     monkeypatch.setattr(page_coronal, "get_runtime", lambda: replace(
         runtime, features=runtime.features - {"coronal"}))
-    app, seen = _run(monkeypatch, tmp_path, _walk())
+    app, seen = _run(monkeypatch, tmp_path, _walk(), needs="myogait")
     assert "cannot analyse front and back views yet" in _texts(app)
     assert not seen
