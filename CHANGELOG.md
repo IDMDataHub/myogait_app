@@ -4,7 +4,7 @@ All notable changes to this project, grouped by date. Newest first. Every
 entry below is attributed to its actual author; where that is not stated, it
 is Romain Feigean.
 
-## Unreleased (Frédéric Fer)
+## 0.12.0 — 2026-12-25 (Frédéric Fer)
 
 ### Added
 - **Analysis → Front / back view**: for walks filmed from the front or the
@@ -15,10 +15,14 @@ is Romain Feigean.
   as JSON (it only reopens on the same video), CSV, and inside the exported
   recording; results as CSV and a one-page PDF; several recordings make a
   cohort with means per condition. An annotation is marked blind only if it was
-  made before the automatic detection was displayed. Needs a myogait with
-  `analyze_coronal`; the view says so on an older one.
+  made before the automatic detection was displayed.
 - Trial Explorer warns when the video is a front or back view, where its joint
   angles are not valid.
+
+### Changed
+- Requires myogait 0.12.0. Side-view double support is now measured from the
+  time both feet stay still: values change by a few points, so do not mix
+  versions within a study.
 
 ### Fixed
 - Expired uploads and jobs were purged only when the server started, or when
